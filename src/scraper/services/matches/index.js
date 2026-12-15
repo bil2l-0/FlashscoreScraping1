@@ -122,7 +122,7 @@ export const getMatchData = async (context, { id: matchId, url }) => {
 const buildLineupsUrl = (matchUrl) => {
   if (!matchUrl) return null;
   const url = new URL(matchUrl);
-  const base = url.origin + url.pathname.replace(/\\/$/, "");
+  const base = url.origin + url.pathname.replace(/\/$/, "");
   const mid = url.searchParams.get("mid") || url.pathname.split("/").filter(Boolean).pop();
   return `${base}/lineups/0/?mid=${mid}`;
 };
@@ -237,7 +237,7 @@ const extractMatchInformation = async (page) => {
 // استخراج التشكيلة والخطة والمدرب إذا كانت المعلومات ظاهرة في صفحة Flashscore.
 const extractLineups = async (page) => {
   return await page.evaluate(() => {
-    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
     const sideSelectors = {
       home: [".lf__home", "[class*='homeLineup']", "[data-testid*='home-lineup']"],
       away: [".lf__away", "[class*='awayLineup']", "[data-testid*='away-lineup']"]
