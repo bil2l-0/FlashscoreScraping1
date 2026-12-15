@@ -64,7 +64,7 @@ npm run start country=england league=premier-league-2022-2023 headless=false fil
 
 ## Automatic Updates
 
-The scraper now keeps running after the initial league/season selection. It refreshes the selected league's fixtures and results, re-scrapes the available match details, and overwrites the output file with the latest collected snapshot. The default refresh interval is 5 minutes. Use `updateInterval=10` to change it. If a scrape cycle takes longer than the configured interval, the next cycle starts immediately after the current one finishes; cycles never overlap. Stop the process with `Ctrl+C`.
+The scraper now keeps running after the initial league/season selection. It refreshes the selected league's fixtures and results, re-scrapes the available match details, and overwrites the output file with the latest collected snapshot. The default refresh interval is 10 minutes. Use `updateInterval=10` or another value to change it. If a scrape cycle takes longer than the configured interval, the next cycle starts immediately after the current one finishes; cycles never overlap. Stop the process with `Ctrl+C`.
 
 Example:
 
