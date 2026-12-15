@@ -5,7 +5,7 @@ export const getMatchLinks = async (context, leagueSeasonUrl, type) => {
   const page = await openPageAndNavigate(context, `${leagueSeasonUrl}/${type}`);
 
   try {
-    const MATCH_SELECTOR = ".event__match[data-event-row='true']";
+    const MATCH_SELECTOR = ".event__match";
     const LOAD_MORE_SELECTOR = '[data-testid="wcl-buttonLink"]';
 
     await page.waitForTimeout(5000);
@@ -63,6 +63,7 @@ export const getMatchData = async (context, { id: matchId, url }) => {
 
     const matchData = await extractMatchData(page);
     const information = await extractMatchInformation(page);
+    const goalscorers = await extractGoalscorers(page);
 
     const statsLink = buildStatsUrl(url);
 
@@ -97,7 +98,8 @@ export const getMatchData = async (context, { id: matchId, url }) => {
       matchId,
       ...matchData,
       information,
-      statistics
+      statistics,
+      goalscorers
     };
 
   } finally {
@@ -213,25 +215,81 @@ const extractMatchInformation = async (page) => {
 };
 
 const extractMatchStatistics = async (page) => {
-  return await page.evaluate(() =>
-    Array.from(
+  return await page.evaluate(() => {
+    const wanted = new Set([
+      "ball possession",
+      "total shots",
+      "shots on goal",
+      "corner kicks",
+      "fouls",
+      "yellow cards",
+      "red cards"
+    ]);
+
+    return Array.from(
       document.querySelectorAll("div[data-testid='wcl-statistics']")
-    ).map(element => ({
-      category: element.querySelector(
-        "div[data-testid='wcl-statistics-category']"
-      )?.innerText.trim(),
+    ).map(element => {
+      const values = Array.from(
+        element.querySelectorAll("div[data-testid='wcl-statistics-value'] strong")
+      );
 
-      homeValue: Array.from(
-        element.querySelectorAll(
-          "div[data-testid='wcl-statistics-value'] > strong"
-        )
-      )[0]?.innerText.trim(),
+      return {
+        category: element.querySelector(
+          "div[data-testid='wcl-statistics-category']"
+        )?.innerText.trim(),
+        homeValue: values[0]?.innerText.trim() ?? null,
+        awayValue: values[1]?.innerText.trim() ?? null
+      };
+    }).filter(item => wanted.has((item.category ?? "").toLowerCase()));
+  });
+};
 
-      awayValue: Array.from(
-        element.querySelectorAll(
-          "div[data-testid='wcl-statistics-value'] > strong"
-        )
-      )[1]?.innerText.trim()
-    }))
-  );
+// مسجلو الأهداف كما تعرضهم صفحة المباراة؛ لا نضيف اسماً إذا لم يظهر بوضوح.
+const extractGoalscorers = async (page) => {
+  return await page.evaluate(() => {
+    const containers = Array.from(document.querySelectorAll(
+      ".smv__incident, [data-testid*='incident'], [class*='incident']"
+    ));
+    const seen = new Set();
+    const goals = [];
+
+    for (const element of containers) {
+      const classText = String(element.className ?? "").toLowerCase();
+      const testId = (element.getAttribute("data-testid") ?? "").toLowerCase();
+      const text = (element.innerText ?? "").replace(/\s+/g, " ").trim();
+      const isGoal =
+        /goal|scoring|own.?goal|penalty.?scored/.test(classText + " " + testId) ||
+        /goal|own goal|penalty scored/i.test(text);
+
+      if (!isGoal) continue;
+
+      const playerElement = element.querySelector(
+        ".smv__playerName, [data-testid*='player'], [class*='playerName'], [class*='participantName']"
+      );
+      const player = playerElement?.innerText?.replace(/\s+/g, " ").trim();
+      if (!player || player.length > 70) continue;
+
+      const minute = element.querySelector(
+        ".smv__timeBox, [data-testid*='time'], [class*='timeBox'], [class*='minute']"
+      )?.innerText?.replace(/\s+/g, " ").trim() ?? null;
+
+      const side = /home|left/.test(classText)
+        ? "home"
+        : /away|right/.test(classText)
+          ? "away"
+          : null;
+      const detail = /own.?goal/i.test(text + " " + classText)
+        ? "own_goal"
+        : /penalty/i.test(text + " " + classText)
+          ? "penalty"
+          : "goal";
+
+      const key = [player, minute, side, detail].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      goals.push({ player, team: side, minute, type: detail });
+    }
+
+    return goals;
+  });
 };
