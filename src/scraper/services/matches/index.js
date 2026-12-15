@@ -1,82 +1,108 @@
+
 import { openPageAndNavigate, waitForSelectorSafe } from "../../index.js";
 
 export const getMatchLinks = async (context, leagueSeasonUrl, type) => {
   const page = await openPageAndNavigate(context, `${leagueSeasonUrl}/${type}`);
 
-  const LOAD_MORE_SELECTOR = '[data-testid="wcl-buttonLink"]';
-  const MATCH_SELECTOR =
-    ".event__match.event__match--static.event__match--twoLine";
-  const CLICK_DELAY = 600;
-  const MAX_EMPTY_CYCLES = 4;
+  try {
+    const MATCH_SELECTOR = ".event__match[data-event-row='true']";
+    const LOAD_MORE_SELECTOR = '[data-testid="wcl-buttonLink"]';
 
-  let emptyCycles = 0;
+    await page.waitForTimeout(5000);
 
-  while (true) {
-    const countBefore = await page.$$eval(MATCH_SELECTOR, (els) => els.length);
+    let emptyCycles = 0;
 
-    const loadMoreBtn = await page.$(LOAD_MORE_SELECTOR);
-    if (!loadMoreBtn) break;
+    while (emptyCycles < 4) {
+      const before = await page.locator(MATCH_SELECTOR).count();
+      const button = page.locator(LOAD_MORE_SELECTOR).first();
 
-    try {
-      await loadMoreBtn.click();
-      await page.waitForTimeout(CLICK_DELAY);
-    } catch {
-      break;
+      if (!(await button.count())) break;
+
+      try {
+        await button.click({ timeout: 3000 });
+        await page.waitForTimeout(1000);
+      } catch {
+        break;
+      }
+
+      const after = await page.locator(MATCH_SELECTOR).count();
+
+      emptyCycles = after <= before ? emptyCycles + 1 : 0;
     }
 
-    const countAfter = await page.$$eval(MATCH_SELECTOR, (els) => els.length);
+    const matchIdList = await page.locator(MATCH_SELECTOR).evaluateAll(elements =>
+      elements.map(element => ({
+        id: element.id.replace(/^g_1_/, ""),
+        url: element.querySelector("a.eventRowLink")?.href ?? null,
+        home: element.querySelector(
+          ".event__homeParticipant [data-testid='wcl-simple-text-01']"
+        )?.innerText.trim(),
+        away: element.querySelector(
+          ".event__awayParticipant [data-testid='wcl-simple-text-01']"
+        )?.innerText.trim()
+      })).filter(match => match.id && match.url && match.home && match.away)
+    );
 
-    if (countAfter === countBefore) {
-      emptyCycles++;
-      if (emptyCycles >= MAX_EMPTY_CYCLES) break;
-    } else {
-      emptyCycles = 0;
-    }
+    console.info(`Found ${matchIdList.length} matches for ${type}`);
+
+    return matchIdList;
+
+  } finally {
+    await page.close();
   }
-
-  await waitForSelectorSafe(page, [MATCH_SELECTOR]);
-
-  const matchIdList = await page.evaluate(() => {
-    return Array.from(
-      document.querySelectorAll(
-        ".event__match.event__match--static.event__match--twoLine"
-      )
-    ).map((element) => {
-      const id = element?.id?.replace("g_1_", "");
-      const url = element.querySelector("a.eventRowLink")?.href ?? null;
-      return { id, url };
-    });
-  });
-
-  await page.close();
-
-  console.info(`✅ Found ${matchIdList.length} matches for ${type}`);
-  return matchIdList;
 };
 
 export const getMatchData = async (context, { id: matchId, url }) => {
   const page = await openPageAndNavigate(context, url);
 
-  await waitForSelectorSafe(page, [
-    ".duelParticipant__startTime",
-    "div[data-testid='wcl-summaryMatchInformation'] > div'",
-  ]);
+  try {
+    await waitForSelectorSafe(page, [
+      ".duelParticipant__startTime",
+      "div[data-testid='wcl-summaryMatchInformation'] > div"
+    ]);
 
-  const matchData = await extractMatchData(page);
-  const information = await extractMatchInformation(page);
+    const matchData = await extractMatchData(page);
+    const information = await extractMatchInformation(page);
 
-  const statsLink = buildStatsUrl(url);
-  await page.goto(statsLink, { waitUntil: "domcontentloaded" });
+    const statsLink = buildStatsUrl(url);
 
-  await waitForSelectorSafe(page, [
-    "div[data-testid='wcl-statistics']",
-    "div[data-testid='wcl-statistics-value']",
-  ]);
+    console.log("Stats URL:", statsLink);
 
-  const statistics = await extractMatchStatistics(page);
+    await page.goto(statsLink, {
+      waitUntil: "domcontentloaded",
+      timeout: 60000
+    });
 
-  await page.close();
-  return { matchId, ...matchData, information, statistics };
+    await page.waitForTimeout(5000);
+
+    console.log("Stats page URL:", page.url());
+
+    console.log(
+      "Statistics containers:",
+      await page.locator("div[data-testid='wcl-statistics']").count()
+    );
+
+    console.log(
+      "Statistics values:",
+      await page.locator("div[data-testid='wcl-statistics-value']").count()
+    );
+
+    console.log("Page title:", await page.title());
+
+    const statistics = await extractMatchStatistics(page);
+
+    console.log("Extracted statistics:", statistics.length);
+
+    return {
+      matchId,
+      ...matchData,
+      information,
+      statistics
+    };
+
+  } finally {
+    await page.close();
+  }
 };
 
 const buildStatsUrl = (matchUrl) => {
@@ -99,116 +125,113 @@ const extractMatchData = async (page) => {
     ".duelParticipant__home .participant__image",
     ".duelParticipant__away .participant__image",
     ".duelParticipant__home .participant__participantName.participant__overflow",
-    ".duelParticipant__away .participant__participantName.participant__overflow",
+    ".duelParticipant__away .participant__participantName.participant__overflow"
   ]);
 
-  return await page.evaluate(() => {
-    return {
-      stage: Array.from(
-        document.querySelectorAll("span[data-testid='wcl-scores-overline-03']")
-      )?.[2]
-        ?.innerText.trim()
-        ?.split(" - ")
-        .pop()
-        .trim(),
-      date: document
-        .querySelector(".duelParticipant__startTime")
-        ?.innerText.trim(),
-      status:
-        document
-          .querySelector(".fixedHeaderDuel__detailStatus")
-          ?.innerText.trim() ?? "NOT STARTED",
-      home: {
-        name: document
-          .querySelector(
-            ".duelParticipant__home .participant__participantName.participant__overflow"
-          )
-          ?.innerText.trim(),
-        image: document.querySelector(
-          ".duelParticipant__home .participant__image"
-        )?.src,
-      },
-      away: {
-        name: document
-          .querySelector(
-            ".duelParticipant__away .participant__participantName.participant__overflow"
-          )
-          ?.innerText.trim(),
-        image: document.querySelector(
-          ".duelParticipant__away .participant__image"
-        )?.src,
-      },
-      result: {
-        home: Array.from(
-          document.querySelectorAll(
-            ".detailScore__wrapper span:not(.detailScore__divider)"
-          )
-        )?.[0]?.innerText.trim(),
-        away: Array.from(
-          document.querySelectorAll(
-            ".detailScore__wrapper span:not(.detailScore__divider)"
-          )
-        )?.[1]?.innerText.trim(),
-        regulationTime: document
-          .querySelector(".detailScore__fullTime")
-          ?.innerText.trim()
-          .replace(/[\n()]/g, ""),
-        penalties: Array.from(
-          document.querySelectorAll('[data-testid="wcl-scores-overline-02"]')
+  return await page.evaluate(() => ({
+    stage: Array.from(
+      document.querySelectorAll("span[data-testid='wcl-scores-overline-03']")
+    )[2]?.innerText.trim()?.split(" - ").pop()?.trim(),
+
+    date: document.querySelector(".duelParticipant__startTime")?.innerText.trim(),
+
+    status:
+      document.querySelector(".fixedHeaderDuel__detailStatus")?.innerText.trim()
+      ?? "NOT STARTED",
+
+    home: {
+      name: document.querySelector(
+        ".duelParticipant__home .participant__participantName.participant__overflow"
+      )?.innerText.trim(),
+
+      image: document.querySelector(
+        ".duelParticipant__home .participant__image"
+      )?.src
+    },
+
+    away: {
+      name: document.querySelector(
+        ".duelParticipant__away .participant__participantName.participant__overflow"
+      )?.innerText.trim(),
+
+      image: document.querySelector(
+        ".duelParticipant__away .participant__image"
+      )?.src
+    },
+
+    result: {
+      home: Array.from(
+        document.querySelectorAll(
+          ".detailScore__wrapper span:not(.detailScore__divider)"
         )
-          .find(
-            (element) => element.innerText.trim().toLowerCase() === "penalties"
-          )
-          ?.nextElementSibling?.innerText?.trim()
-          .replace(/\s+/g, ""),
-      },
-    };
-  });
+      )[0]?.innerText.trim(),
+
+      away: Array.from(
+        document.querySelectorAll(
+          ".detailScore__wrapper span:not(.detailScore__divider)"
+        )
+      )[1]?.innerText.trim(),
+
+      regulationTime: document.querySelector(".detailScore__fullTime")
+        ?.innerText.trim()?.replace(/[\n()]/g, ""),
+
+      penalties: Array.from(
+        document.querySelectorAll('[data-testid="wcl-scores-overline-02"]')
+      )
+        .find(element =>
+          element.innerText.trim().toLowerCase() === "penalties"
+        )
+        ?.nextElementSibling?.innerText?.trim().replace(/\s+/g, "")
+    }
+  }));
 };
 
 const extractMatchInformation = async (page) => {
-  return await page.evaluate(async () => {
+  return await page.evaluate(() => {
     const elements = Array.from(
       document.querySelectorAll(
         "div[data-testid='wcl-summaryMatchInformation'] > div"
       )
     );
+
     return elements.reduce((acc, element, index) => {
       if (index % 2 === 0) {
         acc.push({
-          category: element?.textContent
-            .trim()
+          category: element?.textContent.trim()
             .replace(/\s+/g, " ")
             .replace(/(^[:\s]+|[:\s]+$|:)/g, ""),
-          value: elements[index + 1]?.innerText
-            .trim()
+
+          value: elements[index + 1]?.innerText.trim()
             .replace(/\s+/g, " ")
-            .replace(/(^[:\s]+|[:\s]+$|:)/g, ""),
+            .replace(/(^[:\s]+|[:\s]+$|:)/g, "")
         });
       }
+
       return acc;
     }, []);
   });
 };
 
 const extractMatchStatistics = async (page) => {
-  return await page.evaluate(async () => {
-    return Array.from(
+  return await page.evaluate(() =>
+    Array.from(
       document.querySelectorAll("div[data-testid='wcl-statistics']")
-    ).map((element) => ({
-      category: element
-        .querySelector("div[data-testid='wcl-statistics-category']")
-        ?.innerText.trim(),
+    ).map(element => ({
+      category: element.querySelector(
+        "div[data-testid='wcl-statistics-category']"
+      )?.innerText.trim(),
+
       homeValue: Array.from(
         element.querySelectorAll(
           "div[data-testid='wcl-statistics-value'] > strong"
         )
-      )?.[0]?.innerText.trim(),
+      )[0]?.innerText.trim(),
+
       awayValue: Array.from(
         element.querySelectorAll(
           "div[data-testid='wcl-statistics-value'] > strong"
         )
-      )?.[1]?.innerText.trim(),
-    }));
-  });
+      )[1]?.innerText.trim()
+    }))
+  );
 };

@@ -1,19 +1,24 @@
 import { TIMEOUT } from "../../../constants/index.js";
-import { openPageAndNavigate, waitForSelectorSafe } from "../../index.js";
+import { openPageAndNavigate } from "../../index.js";
 
 export const getListOfSeasons = async (context, leagueUrl) => {
-  const page = await openPageAndNavigate(context, `${leagueUrl}/archive`);
+  const page = await openPageAndNavigate(
+    context,
+    `${leagueUrl}/archive`
+  );
 
-  await waitForSelectorSafe(page, ["div.archive__season > a"], TIMEOUT);
+  await page.waitForTimeout(5000);
 
-  const listOfLeagueSeasons = await page.evaluate(() => {
-    return Array.from(document.querySelectorAll("div.archive__season > a")).map(
-      (element) => {
-        return { name: element.innerText.trim(), url: element.href };
-      }
-    );
-  });
+  const seasons = await page.locator(
+    "a.archiveTable__column--link"
+  ).evaluateAll(links =>
+    links.map(link => ({
+      name: link.innerText.trim(),
+      url: link.href
+    })).filter(item => item.name && item.url)
+  );
 
   await page.close();
-  return listOfLeagueSeasons;
+
+  return seasons;
 };
