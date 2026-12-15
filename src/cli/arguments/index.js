@@ -9,6 +9,7 @@ export const parseArguments = () => {
     concurrency: 10,
     saveInterval: 10,
     headless: true,
+    updateInterval: 5,
   };
 
   args.forEach((arg) => {
@@ -19,6 +20,8 @@ export const parseArguments = () => {
       options.concurrency = Number(arg.split("=")[1]);
     if (arg.startsWith("saveInterval="))
       options.saveInterval = Number(arg.split("=")[1]);
+    if (arg.startsWith("updateInterval="))
+      options.updateInterval = Number(arg.split("=")[1]);
     if (arg.startsWith("headless="))
       options.headless = arg.split("=")[1] !== "false";
     if (arg === "--no-headless") options.headless = false;
@@ -42,6 +45,10 @@ export const parseArguments = () => {
     }
 
     options.fileType = matchedType;
+  }
+
+  if (!Number.isFinite(options.updateInterval) || options.updateInterval < 1) {
+    throw Error("❌ updateInterval must be a number of minutes greater than or equal to 1.");
   }
 
   if (options.league && !options.country) {
