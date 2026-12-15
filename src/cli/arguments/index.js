@@ -9,7 +9,7 @@ export const parseArguments = () => {
     concurrency: 10,
     saveInterval: 10,
     headless: true,
-    updateInterval: 5,
+    updateInterval: 10,
   };
 
   args.forEach((arg) => {
