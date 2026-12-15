@@ -64,6 +64,17 @@ export const getMatchData = async (context, { id: matchId, url }) => {
     const matchData = await extractMatchData(page);
     const information = await extractMatchInformation(page);
     const goalscorers = await extractGoalscorers(page);
+    const lineupsLink = buildLineupsUrl(url);
+    let lineups = { home: { formation: null, coach: null, players: [] }, away: { formation: null, coach: null, players: [] } };
+
+    // التشكيلة اختيارية: إذا لم تكن منشورة أو تغيّر شكل الصفحة، لا نوقف استخراج باقي البيانات.
+    try {
+      await page.goto(lineupsLink, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.waitForTimeout(3000);
+      lineups = await extractLineups(page);
+    } catch (error) {
+      console.warn("Could not extract lineups:", error.message);
+    }
 
     const statsLink = buildStatsUrl(url);
 
@@ -99,12 +110,21 @@ export const getMatchData = async (context, { id: matchId, url }) => {
       ...matchData,
       information,
       statistics,
-      goalscorers
+      goalscorers,
+      lineups
     };
 
   } finally {
     await page.close();
   }
+};
+
+const buildLineupsUrl = (matchUrl) => {
+  if (!matchUrl) return null;
+  const url = new URL(matchUrl);
+  const base = url.origin + url.pathname.replace(/\\/$/, "");
+  const mid = url.searchParams.get("mid") || url.pathname.split("/").filter(Boolean).pop();
+  return `${base}/lineups/0/?mid=${mid}`;
 };
 
 const buildStatsUrl = (matchUrl) => {
@@ -211,6 +231,68 @@ const extractMatchInformation = async (page) => {
 
       return acc;
     }, []);
+  });
+};
+
+// استخراج التشكيلة والخطة والمدرب إذا كانت المعلومات ظاهرة في صفحة Flashscore.
+const extractLineups = async (page) => {
+  return await page.evaluate(() => {
+    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const sideSelectors = {
+      home: [".lf__home", "[class*='homeLineup']", "[data-testid*='home-lineup']"],
+      away: [".lf__away", "[class*='awayLineup']", "[data-testid*='away-lineup']"]
+    };
+    const first = (root, selectors) => {
+      for (const selector of selectors) {
+        const found = root.querySelector(selector);
+        if (found) return found;
+      }
+      return null;
+    };
+    const all = (root, selectors) => {
+      for (const selector of selectors) {
+        const found = Array.from(root.querySelectorAll(selector));
+        if (found.length) return found;
+      }
+      return [];
+    };
+    const result = {};
+
+    for (const side of ["home", "away"]) {
+      const sideRoot = first(document, sideSelectors[side]) || document;
+      const formationNode = first(sideRoot, [".lf__formation", "[class*='formation']"]);
+      const coachNode = first(sideRoot, [".lf__coach", "[class*='coach']"]);
+      const playerNodes = all(sideRoot, [
+        ".lf__player", "[data-testid*='lineup-player']", "[class*='lineupPlayer']"
+      ]);
+      const players = [];
+      const seen = new Set();
+
+      for (const node of playerNodes) {
+        const nameNode = first(node, [".lf__playerName", "[class*='playerName']", "[data-testid*='player-name']"]);
+        const name = clean(nameNode?.textContent);
+        if (!name || name.length > 80 || seen.has(name)) continue;
+        seen.add(name);
+        const numberNode = first(node, [".lf__playerNumber", "[class*='playerNumber']", "[data-testid*='shirt-number']"]);
+        const positionNode = first(node, [".lf__playerPosition", "[class*='playerPosition']", "[data-testid*='position']"]);
+        const className = String(node.className ?? "").toLowerCase();
+        const substitute = /substitute|bench/.test(className) || node.closest(".lf__substitutes, [class*='substitute']") !== null;
+        players.push({
+          name,
+          number: clean(numberNode?.textContent),
+          position: clean(positionNode?.textContent),
+          role: substitute ? "substitute" : "starter"
+        });
+      }
+
+      result[side] = {
+        formation: clean(formationNode?.textContent),
+        coach: clean(coachNode?.textContent),
+        players
+      };
+    }
+
+    return result;
   });
 };
 
