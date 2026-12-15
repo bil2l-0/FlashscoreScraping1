@@ -35,10 +35,10 @@ export const getMatchLinks = async (context, leagueSeasonUrl, type) => {
         id: element.id.replace(/^g_1_/, ""),
         url: element.querySelector("a.eventRowLink")?.href ?? null,
         home: element.querySelector(
-          ".event__homeParticipant [data-testid='wcl-simple-text-01']"
+          ".event__homeParticipant [data-testid='wcl-scores-simpleText1'], .event__homeParticipant [data-testid='wcl-simple-text-01'], .event__homeParticipant"
         )?.innerText.trim(),
         away: element.querySelector(
-          ".event__awayParticipant [data-testid='wcl-simple-text-01']"
+          ".event__awayParticipant [data-testid='wcl-scores-simpleText1'], .event__awayParticipant [data-testid='wcl-simple-text-01'], .event__awayParticipant"
         )?.innerText.trim()
       })).filter(match => match.id && match.url && match.home && match.away)
     );
@@ -112,7 +112,7 @@ const buildStatsUrl = (matchUrl) => {
 
   const url = new URL(matchUrl);
   const base = url.origin + url.pathname.replace(/\/$/, "");
-  const mid = url.searchParams.get("mid");
+  const mid = url.searchParams.get("mid") || url.pathname.split("/").filter(Boolean).pop();
 
   return `${base}/summary/stats/0/?mid=${mid}`;
 };
