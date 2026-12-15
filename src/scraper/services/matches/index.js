@@ -151,7 +151,7 @@ const extractMatchData = async (page) => {
 
     status:
       document.querySelector(".fixedHeaderDuel__detailStatus")?.innerText.trim()
-      ?? "NOT STARTED",
+      || (document.querySelector(".duelParticipant__startTime") ? "NOT STARTED" : "UNKNOWN"),
 
     home: {
       name: document.querySelector(
