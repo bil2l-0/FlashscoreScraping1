@@ -80,30 +80,22 @@ export const getMatchData = async (context, { id: matchId, url }) => {
 
     console.log("Stats URL:", statsLink);
 
-    await page.goto(statsLink, {
-      waitUntil: "domcontentloaded",
-      timeout: 60000
-    });
+    let statistics = [];
 
-    await page.waitForTimeout(5000);
-
-    console.log("Stats page URL:", page.url());
-
-    console.log(
-      "Statistics containers:",
-      await page.locator("div[data-testid='wcl-statistics']").count()
-    );
-
-    console.log(
-      "Statistics values:",
-      await page.locator("div[data-testid='wcl-statistics-value']").count()
-    );
-
-    console.log("Page title:", await page.title());
-
-    const statistics = await extractMatchStatistics(page);
-
-    console.log("Extracted statistics:", statistics.length);
+    // الإحصائيات اختيارية: إذا تعذّر تحميل صفحة الإحصائيات، نحافظ على بيانات المباراة.
+    try {
+      await page.goto(statsLink, {
+        waitUntil: "domcontentloaded",
+        timeout: 20000
+      });
+      await page.waitForTimeout(1500);
+      statistics = await extractMatchStatistics(page);
+      if (statistics.length === 0) {
+        console.warn(`No statistics available for match ${matchId} (may not be published yet).`);
+      }
+    } catch (error) {
+      console.warn(`Could not load statistics for match ${matchId}: ${error.message}`);
+    }
 
     return {
       matchId,
