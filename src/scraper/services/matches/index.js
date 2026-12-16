@@ -262,7 +262,6 @@ const extractLineups = async (page) => {
       return [];
     };
     const result = {};
-
     for (const side of ["home", "away"]) {
       const sideRoot = first(document, sideSelectors[side]) || document;
       const formationNode = first(sideRoot, [".lf__formation", "[class*='formation']"]);
@@ -272,7 +271,6 @@ const extractLineups = async (page) => {
       ]);
       const players = [];
       const seen = new Set();
-
       for (const node of playerNodes) {
         const nameNode = first(node, [".lf__playerName", "[class*='playerName']", "[data-testid*='player-name']"]);
         const name = clean(nameNode?.textContent);
@@ -289,7 +287,6 @@ const extractLineups = async (page) => {
           role: substitute ? "substitute" : "starter"
         });
       }
-
       result[side] = {
         formation: clean(formationNode?.textContent),
         coach: clean(coachNode?.textContent),
@@ -297,61 +294,105 @@ const extractLineups = async (page) => {
       };
     }
 
+    const bodyLines = (document.body.innerText || "").split(/\n/).map(line => line.trim()).filter(Boolean);
+    if (!result.home.players.length || !result.away.players.length) {
+      const formationIndex = bodyLines.indexOf("FORMATION");
+      if (formationIndex > 0 && formationIndex < bodyLines.length - 1) {
+        result.home.formation = result.home.formation || bodyLines[formationIndex - 1];
+        result.away.formation = result.away.formation || bodyLines[formationIndex + 1];
+      }
+      const startIndex = bodyLines.indexOf("STARTING LINEUPS");
+      const benchIndex = bodyLines.indexOf("SUBSTITUTES");
+      if (startIndex >= 0 && benchIndex > startIndex) {
+        const section = bodyLines.slice(startIndex + 1, benchIndex);
+        const keeperIndexes = [];
+        for (let i = 0; i < section.length; i++) {
+          if (/^\(G\)/.test(section[i])) keeperIndexes.push(i);
+        }
+        const splitAt = keeperIndexes.length >= 2 ? keeperIndexes[1] - 1 : Math.floor(section.length / 2);
+        const parsePlayers = lines => {
+          const players = [];
+          for (let i = 0; i < lines.length - 1; i++) {
+            if (/^\d{1,2}$/.test(lines[i]) && lines[i + 1] && !/^\(/.test(lines[i + 1])) {
+              const name = lines[i + 1];
+              if (name.length <= 70) players.push({
+                name, number: lines[i], position: null, role: "starter"
+              });
+            }
+          }
+          return players;
+        };
+        const homePlayers = parsePlayers(section.slice(0, splitAt));
+        const awayPlayers = parsePlayers(section.slice(splitAt));
+        if (homePlayers.length) result.home.players = homePlayers;
+        if (awayPlayers.length) result.away.players = awayPlayers;
+      }
+      const coachesIndex = bodyLines.indexOf("COACHES");
+      if (coachesIndex >= 0) {
+        result.home.coach = result.home.coach || bodyLines[coachesIndex + 1] || null;
+        result.away.coach = result.away.coach || bodyLines[coachesIndex + 2] || null;
+      }
+    }
     return result;
   });
 };
 
 const extractMatchStatistics = async (page) => {
   return await page.evaluate(() => {
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim();
+    const output = [];
+    const seen = new Set();
+    const add = (category, homeValue, awayValue) => {
+      category = clean(category);
+      homeValue = clean(homeValue);
+      awayValue = clean(awayValue);
+      if (!category || !homeValue || !awayValue) return;
+      const key = [category.toLowerCase(), homeValue, awayValue].join("|");
+      if (seen.has(key)) return;
+      seen.add(key);
+      output.push({ category, homeValue, awayValue });
+    };
     const rowSelectors = [
-      "div[data-testid='wcl-statistics']",
-      "[data-testid*='statistics-row']",
-      "[data-testid*='statistic-row']",
-      "[class*='statisticsRow']",
-      "[class*='statRow']",
-      "[class*='wcl-statistics']"
+      "[data-testid='wcl-statistics']", "[data-testid*='statistics-row']",
+      "[data-testid*='statistic-row']", "[class*='statisticsRow']",
+      "[class*='statRow']", "[class*='wcl-statistics']"
     ];
-
     let rows = [];
     for (const selector of rowSelectors) {
       rows = Array.from(document.querySelectorAll(selector));
       if (rows.length) break;
     }
-
-    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
-    const output = [];
-    const seen = new Set();
-
     for (const row of rows) {
       const categoryNode = row.querySelector(
-        "[data-testid='wcl-statistics-category'], [data-testid*='statistics-category'], [class*='statisticsCategory'], [class*='statCategory']"
+        "[data-testid*='statistics-category'], [class*='statisticsCategory'], [class*='statCategory']"
       );
       const valueNodes = Array.from(row.querySelectorAll(
-        "[data-testid='wcl-statistics-value'], [data-testid*='statistics-value'], [class*='statisticsValue'], [class*='statValue']"
+        "[data-testid*='statistics-value'], [class*='statisticsValue'], [class*='statValue']"
       ));
-      let category = clean(categoryNode?.textContent);
-      let values = valueNodes.map(node => clean(node.textContent)).filter(Boolean);
-
-      // Fallback for DOM variants: use the row's direct text-bearing children.
-      if (!category || values.length < 2) {
-        const parts = Array.from(row.children)
-          .map(child => clean(child.textContent))
-          .filter(Boolean);
-        if (!category && parts.length >= 3) category = parts[1] ?? parts[0];
-        if (values.length < 2 && parts.length >= 3) values = [parts[0], parts[2]];
-      }
-
-      if (!category || values.length < 2) continue;
-      const key = [category, values[0], values[1]].join("|");
-      if (seen.has(key)) continue;
-      seen.add(key);
-      output.push({
-        category,
-        homeValue: values[0],
-        awayValue: values[values.length - 1]
-      });
+      const values = valueNodes.map(node => clean(node.textContent)).filter(Boolean);
+      const parts = Array.from(row.children).map(child => clean(child.textContent)).filter(Boolean);
+      const category = clean(categoryNode?.textContent) || (parts.length >= 3 ? parts[1] : "");
+      if (values.length >= 2) add(category, values[0], values[values.length - 1]);
+      else if (parts.length >= 3) add(category, parts[0], parts[parts.length - 1]);
     }
 
+    // Flashscore text layout: home value, label, away value.
+    const lines = (document.body.innerText || "").split(/\n/).map(clean).filter(Boolean);
+    const labels = new Set([
+      "Ball possession", "Total shots", "Shots on target", "Shots off target",
+      "Off target", "On target", "Corner kicks", "Free kicks", "Offsides",
+      "Throw-ins", "Fouls", "Yellow cards", "Red cards", "Goal kicks",
+      "Saves", "Blocked shots", "Hit the woodwork", "Successful passes",
+      "Long passes", "Crosses", "Tackles", "Interceptions", "Clearances",
+      "Duels won", "Aerial duels", "Dribbles", "Big chances", "Shots inside box",
+      "Shots outside box", "Expected goals (xG)"
+    ]);
+    const numeric = value => /^\d+(?:[.,]\d+)?%?$/.test(value);
+    for (let i = 1; i < lines.length - 1; i++) {
+      if (labels.has(lines[i]) && numeric(lines[i - 1]) && numeric(lines[i + 1])) {
+        add(lines[i], lines[i - 1], lines[i + 1]);
+      }
+    }
     return output;
   });
 };
