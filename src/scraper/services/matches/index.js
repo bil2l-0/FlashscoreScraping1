@@ -63,7 +63,9 @@ export const getMatchData = async (context, { id: matchId, url }) => {
 
     const matchData = await extractMatchData(page);
     const information = await extractMatchInformation(page);
-    const goalscorers = await extractGoalscorers(page, matchData.home?.name, matchData.away?.name);
+    const goalEvents = await extractGoalscorers(page, matchData.home?.name, matchData.away?.name);
+    const goalscorers = goalEvents.goals;
+    const penaltyShootout = goalEvents.penaltyShootout;
     const lineupsLink = buildLineupsUrl(url);
     let lineups = { home: { formation: null, coach: null, players: [] }, away: { formation: null, coach: null, players: [] } };
 
@@ -116,6 +118,7 @@ export const getMatchData = async (context, { id: matchId, url }) => {
       information,
       statistics,
       goalscorers,
+      penaltyShootout,
       lineups
     };
 
@@ -438,6 +441,7 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
     }
 
     const goals = [];
+    const penaltyShootout = [];
     const seen = new Set();
 
     for (const element of containers) {
@@ -497,14 +501,26 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
         ".smv__timeBox, [data-testid*='time'], [class*='timeBox'], [class*='minute']"
       )?.textContent);
 
-      const detail = /own.?goal/i.test(eventMeta + " " + label + " " + text.toLowerCase())
-        ? "own_goal"
-        : /penalty/i.test(eventMeta + " " + label + " " + text.toLowerCase())
-          ? "penalty"
-          : "goal";
+      const eventDescription = eventMeta + " " + label + " " + text;
+      const isOwnGoal = /own.?goal/i.test(eventDescription);
+      const isPenalty = /penalt/i.test(eventDescription);
+      const isExplicitShootout = /penalty.?shoot.?out|shoot.?out|penalties/i.test(eventDescription);
+      // Regular-time minutes carry a minute mark (e.g. 75'). Shootout attempts
+      // are usually numbered without that mark, and are stored separately.
+      const isShootout = !isOwnGoal && isPenalty && (
+        isExplicitShootout || Boolean(minute && !/['’′]/.test(minute))
+      );
+      if (isShootout) {
+        const key = [player, minute, side, "penalty_shootout"].join("|");
+        if (!seen.has(key)) {
+          seen.add(key);
+          penaltyShootout.push({ player, team: side === "home" ? homeTeamName : side === "away" ? awayTeamName : labelTeam, side, attempt: minute, type: "penalty_shootout" });
+        }
+        continue;
+      }
 
-      // ضربات الترجيح ليست أهدافاً ضمن نتيجة المباراة؛ غالباً دقائقها أرقام بلا علامة الدقيقة.
-      if (detail === "penalty" && minute && !/['’′]/.test(minute)) continue;
+      // Penalties scored during the match and own goals both count in the official score.
+      const detail = isOwnGoal ? "own_goal" : isPenalty ? "penalty" : "goal";
 
       // جهة الهدف موجودة مباشرة في عنصر النتيجة داخل زر الحدث في DOM الجديد.
       const hasHomeScore = Boolean(element.querySelector(".smv__incidentHomeScore"));
@@ -542,6 +558,6 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
       goals.push({ player, team, side, minute, type: detail });
     }
 
-    return goals;
+    return { goals, penaltyShootout };
   }, { homeTeamName, awayTeamName });
 };
