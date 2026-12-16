@@ -215,27 +215,50 @@ const extractMatchData = async (page) => {
 
 const extractMatchInformation = async (page) => {
   return await page.evaluate(() => {
-    const elements = Array.from(
-      document.querySelectorAll(
-        "div[data-testid='wcl-summaryMatchInformation'] > div"
-      )
-    );
+    const clean = value => (value ?? "").replace(/\\s+/g, " ").replace(/(^[:\\s]+|[:\\s]+$|:)/g, "").trim();
+    const output = [];
+    const seen = new Set();
+    const add = (category, value) => {
+      category = clean(category);
+      value = clean(value);
+      if (!category || !value) return;
+      const key = category.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      output.push({ category, value });
+    };
 
-    return elements.reduce((acc, element, index) => {
-      if (index % 2 === 0) {
-        acc.push({
-          category: element?.textContent.trim()
-            .replace(/\s+/g, " ")
-            .replace(/(^[:\s]+|[:\s]+$|:)/g, ""),
+    // Current and older Flashscore match-information containers.
+    const roots = Array.from(document.querySelectorAll([
+      "div[data-testid='wcl-summaryMatchInformation']",
+      "[data-testid*='summaryMatchInformation']",
+      "[class*='summaryMatchInformation']",
+      "[class*='matchInformation']"
+    ].join(",")));
 
-          value: elements[index + 1]?.innerText.trim()
-            .replace(/\s+/g, " ")
-            .replace(/(^[:\s]+|[:\s]+$|:)/g, "")
-        });
+    for (const root of roots) {
+      const direct = Array.from(root.children);
+      for (let i = 0; i < direct.length; i += 2) {
+        const category = direct[i];
+        const value = direct[i + 1];
+        if (category && value) add(category.textContent, value.textContent);
       }
 
-      return acc;
-    }, []);
+      // Some layouts wrap each label/value pair in its own row.
+      for (const row of Array.from(root.querySelectorAll("[class*='row'], [data-testid*='row']"))) {
+        const parts = Array.from(row.children).map(node => clean(node.textContent)).filter(Boolean);
+        if (parts.length >= 2) add(parts[0], parts.slice(1).join(" "));
+      }
+
+      // Definition-list layout fallback.
+      const terms = Array.from(root.querySelectorAll("dt"));
+      for (const term of terms) {
+        const value = term.nextElementSibling;
+        if (value) add(term.textContent, value.textContent);
+      }
+    }
+
+    return output;
   });
 };
 
