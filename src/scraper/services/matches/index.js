@@ -318,7 +318,7 @@ const extractMatchStatistics = async (page) => {
       if (rows.length) break;
     }
 
-    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
     const output = [];
     const seen = new Set();
 
