@@ -321,7 +321,7 @@ const extractMatchStatistics = async (page) => {
 // مسجلو الأهداف كما تعرضهم صفحة المباراة؛ لا نضيف اسماً إذا لم يظهر بوضوح.
 const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
   return await page.evaluate(({ homeTeamName, awayTeamName }) => {
-    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
 
     let containers = Array.from(document.querySelectorAll(".smv__incident"));
     if (!containers.length) {
@@ -361,14 +361,14 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
       // مثال: "Victor Osimhen passes to Akor Adams (Nigeria), who ... into the net."
       let player = null;
       let labelTeam = null;
-      const passToGoal = label.match(/(?:passes to|crosses to|sets up)\\s+([^,()]+?)\\s+\\(([^)]+)\\),\\s+who\\b/i);
+      const passToGoal = label.match(/(?:passes to|crosses to|sets up)\s+([^,()]+?)\s+\(([^)]+)\),\s+who\b/i);
       if (passToGoal) {
         player = clean(passToGoal[1]);
         labelTeam = clean(passToGoal[2]);
       }
 
       if (!player) {
-        const directGoal = label.match(/(?:goal!?\\s*)?([^.!?,()]+?)\\s+\\(([^)]+)\\)\\s+(?:scores|scored|finds? the net|puts? the ball in the net)\\b/i);
+        const directGoal = label.match(/(?:goal!?\s*)?([^.!?,()]+?)\s+\(([^)]+)\)\s+(?:scores|scored|finds? the net|puts? the ball in the net)\b/i);
         if (directGoal) {
           player = clean(directGoal[1]);
           labelTeam = clean(directGoal[2]);
