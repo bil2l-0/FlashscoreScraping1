@@ -295,42 +295,49 @@ const extractLineups = async (page) => {
     }
 
     const bodyLines = (document.body.innerText || "").split(/\n/).map(line => line.trim()).filter(Boolean);
+
+    // Formation and coaches are independent of whether player DOM selectors worked.
+    const formationIndex = bodyLines.indexOf("FORMATION");
+    if (formationIndex > 0 && formationIndex < bodyLines.length - 1) {
+      result.home.formation = result.home.formation || bodyLines[formationIndex - 1];
+      result.away.formation = result.away.formation || bodyLines[formationIndex + 1];
+    }
+
+    const coachesIndex = bodyLines.indexOf("COACHES");
+    if (coachesIndex >= 0) {
+      result.home.coach = result.home.coach || bodyLines[coachesIndex + 1] || null;
+      result.away.coach = result.away.coach || bodyLines[coachesIndex + 2] || null;
+    }
+
+    // Text fallback: Flashscore lists each starter as shirt number on one line,
+    // followed by the player's name on the next line. The first 11 belong to
+    // the home side and the next 11 to the away side.
     if (!result.home.players.length || !result.away.players.length) {
-      const formationIndex = bodyLines.indexOf("FORMATION");
-      if (formationIndex > 0 && formationIndex < bodyLines.length - 1) {
-        result.home.formation = result.home.formation || bodyLines[formationIndex - 1];
-        result.away.formation = result.away.formation || bodyLines[formationIndex + 1];
-      }
       const startIndex = bodyLines.indexOf("STARTING LINEUPS");
       const benchIndex = bodyLines.indexOf("SUBSTITUTES");
       if (startIndex >= 0 && benchIndex > startIndex) {
         const section = bodyLines.slice(startIndex + 1, benchIndex);
-        const keeperIndexes = [];
-        for (let i = 0; i < section.length; i++) {
-          if (/^\(G\)/.test(section[i])) keeperIndexes.push(i);
-        }
-        const splitAt = keeperIndexes.length >= 2 ? keeperIndexes[1] - 1 : Math.floor(section.length / 2);
-        const parsePlayers = lines => {
-          const players = [];
-          for (let i = 0; i < lines.length - 1; i++) {
-            if (/^\d{1,2}$/.test(lines[i]) && lines[i + 1] && !/^\(/.test(lines[i + 1])) {
-              const name = lines[i + 1];
-              if (name.length <= 70) players.push({
-                name, number: lines[i], position: null, role: "starter"
+        const parsed = [];
+        for (let i = 0; i < section.length - 1; i++) {
+          if (/^\d{1,2}$/.test(section[i])) {
+            const rawName = section[i + 1];
+            if (rawName && rawName.length <= 70 && !/^\d{1,2}$/.test(rawName)) {
+              const name = rawName.replace(/\s*\((?:G|C)\)/g, "").trim();
+              if (name) parsed.push({
+                name,
+                number: section[i],
+                position: /\(G\)/.test(rawName) ? "Goalkeeper" : null,
+                role: "starter"
               });
+              i++;
             }
           }
-          return players;
-        };
-        const homePlayers = parsePlayers(section.slice(0, splitAt));
-        const awayPlayers = parsePlayers(section.slice(splitAt));
-        if (homePlayers.length) result.home.players = homePlayers;
-        if (awayPlayers.length) result.away.players = awayPlayers;
-      }
-      const coachesIndex = bodyLines.indexOf("COACHES");
-      if (coachesIndex >= 0) {
-        result.home.coach = result.home.coach || bodyLines[coachesIndex + 1] || null;
-        result.away.coach = result.away.coach || bodyLines[coachesIndex + 2] || null;
+        }
+        const starters = parsed.slice(0, 22);
+        const homePlayers = starters.slice(0, 11);
+        const awayPlayers = starters.slice(11, 22);
+        if (homePlayers.length === 11 && !result.home.players.length) result.home.players = homePlayers;
+        if (awayPlayers.length === 11 && !result.away.players.length) result.away.players = awayPlayers;
       }
     }
     return result;
