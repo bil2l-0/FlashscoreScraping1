@@ -63,7 +63,7 @@ export const getMatchData = async (context, { id: matchId, url }) => {
 
     const matchData = await extractMatchData(page);
     const information = await extractMatchInformation(page);
-    const goalscorers = await extractGoalscorers(page);
+    const goalscorers = await extractGoalscorers(page, matchData.home?.name, matchData.away?.name);
     const lineupsLink = buildLineupsUrl(url);
     let lineups = { home: { formation: null, coach: null, players: [] }, away: { formation: null, coach: null, players: [] } };
 
@@ -319,51 +319,73 @@ const extractMatchStatistics = async (page) => {
 };
 
 // مسجلو الأهداف كما تعرضهم صفحة المباراة؛ لا نضيف اسماً إذا لم يظهر بوضوح.
-const extractGoalscorers = async (page) => {
-  return await page.evaluate(() => {
-    const containers = Array.from(document.querySelectorAll(
-      ".smv__incident, [data-testid*='incident'], [class*='incident']"
-    ));
-    const seen = new Set();
+const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
+  return await page.evaluate(({ homeTeamName, awayTeamName }) => {
+    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+
+    // نفضّل عناصر الحادثة الأساسية حتى لا نكرر نفس الهدف من العناصر الداخلية.
+    let containers = Array.from(document.querySelectorAll(".smv__incident"));
+    if (!containers.length) {
+      containers = Array.from(document.querySelectorAll("[data-testid*='incident']"));
+    }
+
     const goals = [];
+    const seen = new Set();
 
     for (const element of containers) {
-      const classText = String(element.className ?? "").toLowerCase();
-      const testId = (element.getAttribute("data-testid") ?? "").toLowerCase();
-      const text = (element.innerText ?? "").replace(/\s+/g, " ").trim();
-      const isGoal =
-        /goal|scoring|own.?goal|penalty.?scored/.test(classText + " " + testId) ||
-        /goal|own goal|penalty scored/i.test(text);
+      const nodes = [element, ...Array.from(element.querySelectorAll("*"))];
+      const eventMeta = nodes.map(node => [
+        String(node.className ?? ""),
+        node.getAttribute?.("data-testid") ?? "",
+        node.getAttribute?.("aria-label") ?? "",
+        node.getAttribute?.("title") ?? ""
+      ].join(" ")).join(" ").toLowerCase();
+      const text = clean(element.innerText) ?? "";
 
+      // Flashscore قد يضع نوع الهدف في أيقونة داخل الحادثة وليس في نصها.
+      const isGoal = /goal|scoring|penalty.?scored|own.?goal/.test(eventMeta)
+        || /own goal|penalty scored|goal/i.test(text);
       if (!isGoal) continue;
 
       const playerElement = element.querySelector(
         ".smv__playerName, [data-testid*='player'], [class*='playerName'], [class*='participantName']"
       );
-      const player = playerElement?.innerText?.replace(/\s+/g, " ").trim();
+      const player = clean(playerElement?.textContent);
       if (!player || player.length > 70) continue;
 
-      const minute = element.querySelector(
+      const minute = clean(element.querySelector(
         ".smv__timeBox, [data-testid*='time'], [class*='timeBox'], [class*='minute']"
-      )?.innerText?.replace(/\s+/g, " ").trim() ?? null;
+      )?.textContent);
 
-      const side = /home|left/.test(classText)
-        ? "home"
-        : /away|right/.test(classText)
-          ? "away"
+      // ابحث عن جهة الفريق في الحادثة والعناصر القريبة منها.
+      let sideMeta = "";
+      let ancestor = element;
+      for (let level = 0; ancestor && level < 4; level++, ancestor = ancestor.parentElement) {
+        sideMeta += " " + String(ancestor.className ?? "");
+      }
+      sideMeta += " " + eventMeta;
+
+      const isHome = /home|left/.test(sideMeta);
+      const isAway = /away|right/.test(sideMeta);
+      const side = isHome === isAway ? null : (isHome ? "home" : "away");
+      const team = side === "home"
+        ? homeTeamName
+        : side === "away"
+          ? awayTeamName
           : null;
-      const detail = /own.?goal/i.test(text + " " + classText)
+
+      const detail = /own.?goal/.test(eventMeta + " " + text.toLowerCase())
         ? "own_goal"
-        : /penalty/i.test(text + " " + classText)
+        : /penalty/.test(eventMeta + " " + text.toLowerCase())
           ? "penalty"
           : "goal";
 
       const key = [player, minute, side, detail].join("|");
       if (seen.has(key)) continue;
       seen.add(key);
-      goals.push({ player, team: side, minute, type: detail });
+      goals.push({ player, team, side, minute, type: detail });
     }
 
     return goals;
-  });
+  }, { homeTeamName, awayTeamName });
 };
