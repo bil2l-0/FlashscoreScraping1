@@ -321,7 +321,7 @@ const extractMatchStatistics = async (page) => {
 // مسجلو الأهداف كما تعرضهم صفحة المباراة؛ لا نضيف اسماً إذا لم يظهر بوضوح.
 const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
   return await page.evaluate(({ homeTeamName, awayTeamName }) => {
-    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
+    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
 
     let containers = Array.from(document.querySelectorAll(".smv__incident"));
     if (!containers.length) {
@@ -332,52 +332,92 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
     const seen = new Set();
 
     for (const element of containers) {
+      const buttons = Array.from(element.querySelectorAll(
+        "button.wcl-tooltip-trigger.cct__triggerButton[aria-label], button[aria-label]"
+      ));
+      const eventButton = buttons.find(button => {
+        const label = button.getAttribute("aria-label") ?? "";
+        const icon = button.querySelector("[data-icon]")?.getAttribute("data-icon") ?? "";
+        return /goal|scor|into the net|finds the net/i.test(label)
+          || /incidents-goal/i.test(icon);
+      });
+
       const nodes = [element, ...Array.from(element.querySelectorAll("*"))];
       const eventMeta = nodes.map(node => [
         String(node.className ?? ""),
         node.getAttribute?.("data-testid") ?? "",
         node.getAttribute?.("aria-label") ?? "",
-        node.getAttribute?.("title") ?? ""
+        node.getAttribute?.("title") ?? "",
+        node.getAttribute?.("data-icon") ?? ""
       ].join(" ")).join(" ").toLowerCase();
       const text = clean(element.innerText) ?? "";
+      const label = eventButton?.getAttribute("aria-label") ?? "";
 
-      const isGoal = /goal|scoring|penalty.?scored|own.?goal/.test(eventMeta)
+      const isGoal = /incidents-goal|goal|scoring|penalty.?scored|own.?goal|into the net/i.test(eventMeta + " " + label)
         || /own goal|penalty scored|goal/i.test(text);
       if (!isGoal) continue;
 
-      const playerElement = element.querySelector(
-        ".smv__playerName, [data-testid*='player'], [class*='playerName'], [class*='participantName']"
-      );
-      const player = clean(playerElement?.textContent);
+      // فواجهة Flashscore الجديدة، اسم الهداف قد يكون داخل aria-label فقط.
+      // مثال: "Victor Osimhen passes to Akor Adams (Nigeria), who ... into the net."
+      let player = null;
+      let labelTeam = null;
+      const passToGoal = label.match(/(?:passes to|crosses to|sets up)\\s+([^,()]+?)\\s+\\(([^)]+)\\),\\s+who\\b/i);
+      if (passToGoal) {
+        player = clean(passToGoal[1]);
+        labelTeam = clean(passToGoal[2]);
+      }
+
+      if (!player) {
+        const directGoal = label.match(/(?:goal!?\\s*)?([^.!?,()]+?)\\s+\\(([^)]+)\\)\\s+(?:scores|scored|finds? the net|puts? the ball in the net)\\b/i);
+        if (directGoal) {
+          player = clean(directGoal[1]);
+          labelTeam = clean(directGoal[2]);
+        }
+      }
+
+      if (!player) {
+        const playerElement = element.querySelector(
+          ".smv__playerName, [data-testid*='player'], [class*='playerName'], [class*='participantName']"
+        );
+        player = clean(playerElement?.textContent);
+      }
+
       if (!player || player.length > 70) continue;
 
       const minute = clean(element.querySelector(
         ".smv__timeBox, [data-testid*='time'], [class*='timeBox'], [class*='minute']"
       )?.textContent);
 
-      const detail = /own.?goal/.test(eventMeta + " " + text.toLowerCase())
+      const detail = /own.?goal/i.test(eventMeta + " " + label + " " + text.toLowerCase())
         ? "own_goal"
-        : /penalty/.test(eventMeta + " " + text.toLowerCase())
+        : /penalty/i.test(eventMeta + " " + label + " " + text.toLowerCase())
           ? "penalty"
           : "goal";
 
       // ضربات الترجيح ليست أهدافاً ضمن نتيجة المباراة؛ غالباً دقائقها أرقام بلا علامة الدقيقة.
       if (detail === "penalty" && minute && !/['’′]/.test(minute)) continue;
 
-      // نأخذ أقرب عنصر يحدد جهة واحدة فقط، ولا نجمع أصناف الأسلاف
-      // لأن الحاوية العليا قد تحتوي الجهتين معاً.
-      let side = null;
-      let ancestor = element;
-      for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentElement) {
-        const meta = [
-          String(ancestor.className ?? ""),
-          ancestor.getAttribute?.("data-testid") ?? ""
-        ].join(" ").toLowerCase();
-        const hasHome = /home|left/.test(meta);
-        const hasAway = /away|right/.test(meta);
-        if (hasHome !== hasAway) {
-          side = hasHome ? "home" : "away";
-          break;
+      // جهة الهدف موجودة مباشرة في عنصر النتيجة داخل زر الحدث في DOM الجديد.
+      const hasHomeScore = Boolean(element.querySelector(".smv__incidentHomeScore"));
+      const hasAwayScore = Boolean(element.querySelector(".smv__incidentAwayScore"));
+      let side = hasHomeScore !== hasAwayScore
+        ? (hasHomeScore ? "home" : "away")
+        : null;
+
+      // احتياطاً للإصدارات القديمة من الصفحة.
+      if (!side) {
+        let ancestor = element;
+        for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentElement) {
+          const meta = [
+            String(ancestor.className ?? ""),
+            ancestor.getAttribute?.("data-testid") ?? ""
+          ].join(" ").toLowerCase();
+          const hasHome = /home|left/.test(meta);
+          const hasAway = /away|right/.test(meta);
+          if (hasHome !== hasAway) {
+            side = hasHome ? "home" : "away";
+            break;
+          }
         }
       }
 
@@ -385,7 +425,7 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
         ? homeTeamName
         : side === "away"
           ? awayTeamName
-          : null;
+          : labelTeam;
 
       const key = [player, minute, side, detail].join("|");
       if (seen.has(key)) continue;
