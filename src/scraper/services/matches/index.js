@@ -321,9 +321,8 @@ const extractMatchStatistics = async (page) => {
 // مسجلو الأهداف كما تعرضهم صفحة المباراة؛ لا نضيف اسماً إذا لم يظهر بوضوح.
 const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
   return await page.evaluate(({ homeTeamName, awayTeamName }) => {
-    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim() || null;
 
-    // نفضّل عناصر الحادثة الأساسية حتى لا نكرر نفس الهدف من العناصر الداخلية.
     let containers = Array.from(document.querySelectorAll(".smv__incident"));
     if (!containers.length) {
       containers = Array.from(document.querySelectorAll("[data-testid*='incident']"));
@@ -342,7 +341,6 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
       ].join(" ")).join(" ").toLowerCase();
       const text = clean(element.innerText) ?? "";
 
-      // Flashscore قد يضع نوع الهدف في أيقونة داخل الحادثة وليس في نصها.
       const isGoal = /goal|scoring|penalty.?scored|own.?goal/.test(eventMeta)
         || /own goal|penalty scored|goal/i.test(text);
       if (!isGoal) continue;
@@ -357,28 +355,37 @@ const extractGoalscorers = async (page, homeTeamName, awayTeamName) => {
         ".smv__timeBox, [data-testid*='time'], [class*='timeBox'], [class*='minute']"
       )?.textContent);
 
-      // ابحث عن جهة الفريق في الحادثة والعناصر القريبة منها.
-      let sideMeta = "";
-      let ancestor = element;
-      for (let level = 0; ancestor && level < 4; level++, ancestor = ancestor.parentElement) {
-        sideMeta += " " + String(ancestor.className ?? "");
-      }
-      sideMeta += " " + eventMeta;
-
-      const isHome = /home|left/.test(sideMeta);
-      const isAway = /away|right/.test(sideMeta);
-      const side = isHome === isAway ? null : (isHome ? "home" : "away");
-      const team = side === "home"
-        ? homeTeamName
-        : side === "away"
-          ? awayTeamName
-          : null;
-
       const detail = /own.?goal/.test(eventMeta + " " + text.toLowerCase())
         ? "own_goal"
         : /penalty/.test(eventMeta + " " + text.toLowerCase())
           ? "penalty"
           : "goal";
+
+      // ضربات الترجيح ليست أهدافاً ضمن نتيجة المباراة؛ غالباً دقائقها أرقام بلا علامة الدقيقة.
+      if (detail === "penalty" && minute && !/['’′]/.test(minute)) continue;
+
+      // نأخذ أقرب عنصر يحدد جهة واحدة فقط، ولا نجمع أصناف الأسلاف
+      // لأن الحاوية العليا قد تحتوي الجهتين معاً.
+      let side = null;
+      let ancestor = element;
+      for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentElement) {
+        const meta = [
+          String(ancestor.className ?? ""),
+          ancestor.getAttribute?.("data-testid") ?? ""
+        ].join(" ").toLowerCase();
+        const hasHome = /home|left/.test(meta);
+        const hasAway = /away|right/.test(meta);
+        if (hasHome !== hasAway) {
+          side = hasHome ? "home" : "away";
+          break;
+        }
+      }
+
+      const team = side === "home"
+        ? homeTeamName
+        : side === "away"
+          ? awayTeamName
+          : null;
 
       const key = [player, minute, side, detail].join("|");
       if (seen.has(key)) continue;
