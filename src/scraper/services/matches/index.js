@@ -72,14 +72,24 @@ export const getMatchData = async (context, { id: matchId, url }) => {
     // التشكيلة اختيارية: إذا لم تكن منشورة أو تغيّر شكل الصفحة، لا نوقف استخراج باقي البيانات.
     try {
       await page.goto(lineupsLink, { waitUntil: "domcontentloaded", timeout: 60000 });
-      await page.waitForTimeout(3000);
+      await page.waitForFunction(() => {
+        const body = document.body?.innerText || "";
+        return body.includes("STARTING LINEUPS")
+          || body.includes("FORMATION")
+          || document.querySelector(".lf__player, [data-testid*='lineup-player'], [class*='lineupPlayer']");
+      }, { timeout: 12000 }).catch(() => {});
+      await page.waitForTimeout(1500);
       lineups = await extractLineups(page);
-      console.info("Lineups diagnostic:", JSON.stringify({
+      const lineupDiagnostic = {
         url: page.url(),
         title: await page.title(),
         playerNodes: await page.locator(".lf__player, [data-testid*='lineup-player'], [class*='lineupPlayer']").count(),
-        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 500)
-      }));
+        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 900)
+      };
+      console.info("LINEUPS URL:", lineupDiagnostic.url);
+      console.info("LINEUPS TITLE:", lineupDiagnostic.title);
+      console.info("LINEUPS PLAYER NODES:", lineupDiagnostic.playerNodes);
+      console.info("LINEUPS BODY:", lineupDiagnostic.bodyPreview.replace(/\\n/g, " | "));
     } catch (error) {
       console.warn("Could not extract lineups:", error.message);
     }
@@ -94,17 +104,27 @@ export const getMatchData = async (context, { id: matchId, url }) => {
     try {
       await page.goto(statsLink, {
         waitUntil: "domcontentloaded",
-        timeout: 20000
+        timeout: 30000
       });
-      await page.waitForTimeout(1500);
+      await page.waitForFunction(() => {
+        const body = document.body?.innerText || "";
+        return body.includes("Ball possession")
+          || body.includes("Total shots")
+          || document.querySelector("[data-testid*='statistics'], [class*='statisticsRow'], [class*='statRow']");
+      }, { timeout: 12000 }).catch(() => {});
+      await page.waitForTimeout(1000);
       statistics = await extractMatchStatistics(page);
-      console.info("Statistics diagnostic:", JSON.stringify({
+      const statsDiagnostic = {
         url: page.url(),
         title: await page.title(),
         knownRows: await page.locator("div[data-testid='wcl-statistics']").count(),
         alternativeRows: await page.locator("[data-testid*='statistics'], [class*='statisticsRow'], [class*='statRow']").count(),
-        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 700)
-      }));
+        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 1100)
+      };
+      console.info("STATS URL:", statsDiagnostic.url);
+      console.info("STATS TITLE:", statsDiagnostic.title);
+      console.info("STATS ROWS:", statsDiagnostic.knownRows, "/", statsDiagnostic.alternativeRows);
+      console.info("STATS BODY:", statsDiagnostic.bodyPreview.replace(/\\n/g, " | "));
       if (statistics.length === 0) {
         console.warn(`No statistics available for match ${matchId} (may not be published yet).`);
       }
