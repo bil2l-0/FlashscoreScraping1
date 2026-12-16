@@ -72,6 +72,12 @@ export const getMatchData = async (context, { id: matchId, url }) => {
       await page.goto(lineupsLink, { waitUntil: "domcontentloaded", timeout: 60000 });
       await page.waitForTimeout(3000);
       lineups = await extractLineups(page);
+      console.info("Lineups diagnostic:", JSON.stringify({
+        url: page.url(),
+        title: await page.title(),
+        playerNodes: await page.locator(".lf__player, [data-testid*='lineup-player'], [class*='lineupPlayer']").count(),
+        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 500)
+      }));
     } catch (error) {
       console.warn("Could not extract lineups:", error.message);
     }
@@ -90,6 +96,13 @@ export const getMatchData = async (context, { id: matchId, url }) => {
       });
       await page.waitForTimeout(1500);
       statistics = await extractMatchStatistics(page);
+      console.info("Statistics diagnostic:", JSON.stringify({
+        url: page.url(),
+        title: await page.title(),
+        knownRows: await page.locator("div[data-testid='wcl-statistics']").count(),
+        alternativeRows: await page.locator("[data-testid*='statistics'], [class*='statisticsRow'], [class*='statRow']").count(),
+        bodyPreview: (await page.locator("body").innerText().catch(() => "")).slice(0, 700)
+      }));
       if (statistics.length === 0) {
         console.warn(`No statistics available for match ${matchId} (may not be published yet).`);
       }
@@ -290,31 +303,56 @@ const extractLineups = async (page) => {
 
 const extractMatchStatistics = async (page) => {
   return await page.evaluate(() => {
-    const wanted = new Set([
-      "ball possession",
-      "total shots",
-      "shots on goal",
-      "corner kicks",
-      "fouls",
-      "yellow cards",
-      "red cards"
-    ]);
+    const rowSelectors = [
+      "div[data-testid='wcl-statistics']",
+      "[data-testid*='statistics-row']",
+      "[data-testid*='statistic-row']",
+      "[class*='statisticsRow']",
+      "[class*='statRow']",
+      "[class*='wcl-statistics']"
+    ];
 
-    return Array.from(
-      document.querySelectorAll("div[data-testid='wcl-statistics']")
-    ).map(element => {
-      const values = Array.from(
-        element.querySelectorAll("div[data-testid='wcl-statistics-value'] strong")
+    let rows = [];
+    for (const selector of rowSelectors) {
+      rows = Array.from(document.querySelectorAll(selector));
+      if (rows.length) break;
+    }
+
+    const clean = value => (value ?? "").replace(/\\s+/g, " ").trim() || null;
+    const output = [];
+    const seen = new Set();
+
+    for (const row of rows) {
+      const categoryNode = row.querySelector(
+        "[data-testid='wcl-statistics-category'], [data-testid*='statistics-category'], [class*='statisticsCategory'], [class*='statCategory']"
       );
+      const valueNodes = Array.from(row.querySelectorAll(
+        "[data-testid='wcl-statistics-value'], [data-testid*='statistics-value'], [class*='statisticsValue'], [class*='statValue']"
+      ));
+      let category = clean(categoryNode?.textContent);
+      let values = valueNodes.map(node => clean(node.textContent)).filter(Boolean);
 
-      return {
-        category: element.querySelector(
-          "div[data-testid='wcl-statistics-category']"
-        )?.innerText.trim(),
-        homeValue: values[0]?.innerText.trim() ?? null,
-        awayValue: values[1]?.innerText.trim() ?? null
-      };
-    }).filter(item => wanted.has((item.category ?? "").toLowerCase()));
+      // Fallback for DOM variants: use the row's direct text-bearing children.
+      if (!category || values.length < 2) {
+        const parts = Array.from(row.children)
+          .map(child => clean(child.textContent))
+          .filter(Boolean);
+        if (!category && parts.length >= 3) category = parts[1] ?? parts[0];
+        if (values.length < 2 && parts.length >= 3) values = [parts[0], parts[2]];
+      }
+
+      if (!category || values.length < 2) continue;
+      const key = [category, values[0], values[1]].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      output.push({
+        category,
+        homeValue: values[0],
+        awayValue: values[values.length - 1]
+      });
+    }
+
+    return output;
   });
 };
 
